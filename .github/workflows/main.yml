@@ -1,5 +1,5 @@
 
-name: The Last Light of Elyria APK Builder
+name: The Last Light of Elyria - APK Build
 
 on:
   workflow_dispatch:
@@ -12,19 +12,17 @@ permissions:
 
 jobs:
   build:
-    name: Build Android APK
+    name: Build Elyria Android APK
     runs-on: ubuntu-latest
 
     steps:
-      - name: Checkout Repository
+      - name: Checkout Game Source
         uses: actions/checkout@v4
-        with:
-          lfs: true
 
       - name: Setup Node.js
         uses: actions/setup-node@v4
         with:
-          node-version: 20
+          node-version: 22
 
       - name: Setup Java
         uses: actions/setup-java@v5
@@ -32,60 +30,52 @@ jobs:
           distribution: temurin
           java-version: 17
 
-      - name: Locate and Extract Game
+      - name: Find Game Source
         shell: bash
         run: |
           set -e
 
-          mkdir -p game_source
+          GAME_PACKAGE=""
 
-          PROJECT=$(find . -type f -name package.json \
-            -not -path '*/node_modules/*' \
-            -not -path '*/.git/*' | head -n 1 || true)
+          while IFS= read -r -d '' FILE; do
+            DIR=$(dirname "$FILE")
 
-          if [ -z "$PROJECT" ]; then
-            ZIP=$(find . -type f -iname '*.zip' | head -n 1)
-
-            if [ -z "$ZIP" ]; then
-              echo "ERROR: Game ZIP not found!"
-              exit 1
+            if [ -f "$DIR/vite.config.ts" ] && \
+               [ -f "$DIR/src/App.tsx" ]; then
+              GAME_PACKAGE="$FILE"
+              break
             fi
+          done < <(
+            find . -type f -name package.json \
+              -not -path '*/node_modules/*' \
+              -not -path '*/.git/*' \
+              -not -path '*/.backup_pre_expansion/*' \
+              -print0
+          )
 
-            unzip -t "$ZIP"
-            unzip -oq "$ZIP" -d game_source
-
-            PROJECT=$(find game_source -type f -name package.json \
-              -not -path '*/node_modules/*' | head -n 1 || true)
-          fi
-
-          if [ -z "$PROJECT" ]; then
-            echo "ERROR: package.json not found!"
+          if [ -z "$GAME_PACKAGE" ]; then
+            echo "ERROR: Extracted game source not found."
+            echo "Upload package.json, src, index.html and vite.config.ts."
             exit 1
           fi
 
-          GAME_DIR=$(dirname "$(realpath "$PROJECT")")
+          GAME_DIR=$(dirname "$(realpath "$GAME_PACKAGE")")
 
           echo "GAME_DIR=$GAME_DIR" >> "$GITHUB_ENV"
 
-          echo "Game found: $GAME_DIR"
+          echo "Game source found: $GAME_DIR"
 
-      - name: Install Android SDK Manager
+      - name: Install Android SDK
         uses: android-actions/setup-android@v3
 
       - name: Accept Android Licenses
-        shell: bash
         run: |
-          yes | sdkmanager --licenses || true
+          yes | sdkmanager --licenses >/dev/null || true
 
-      - name: Install Android SDK Packages
-        shell: bash
+      - name: Install SDK Packages
         run: |
-          set -e
-
           sdkmanager --install "platform-tools"
-
           sdkmanager --install "platforms;android-35"
-
           sdkmanager --install "build-tools;35.0.0"
 
       - name: Install Game Dependencies
@@ -98,7 +88,7 @@ jobs:
           cd "$GAME_DIR"
           npm install @capacitor/core@6 @capacitor/cli@6 @capacitor/android@6
 
-      - name: Configure Capacitor
+      - name: Configure Android App
         run: |
           cd "$GAME_DIR"
 
@@ -115,21 +105,21 @@ jobs:
           cd "$GAME_DIR"
           npm run build
 
-      - name: Verify Game Build
+      - name: Verify Game
         run: |
           test -f "$GAME_DIR/dist/index.html"
 
-      - name: Add Android Platform
+      - name: Create Android Project
         run: |
           cd "$GAME_DIR"
           npx cap add android
 
-      - name: Sync Android
+      - name: Sync Game
         run: |
           cd "$GAME_DIR"
           npx cap sync android
 
-      - name: Build Android APK
+      - name: Compile APK
         run: |
           cd "$GAME_DIR/android"
           chmod +x gradlew
@@ -138,14 +128,13 @@ jobs:
       - name: Verify APK
         run: |
           APK="$GAME_DIR/android/app/build/outputs/apk/debug/app-debug.apk"
-
           test -f "$APK"
           ls -lh "$APK"
 
-      - name: Upload APK
+      - name: Upload Final APK
         uses: actions/upload-artifact@v4
         with:
-          name: The-Last-Light-of-Elyria-APK
+          name: THE-LAST-LIGHT-OF-ELYRIA-APK
           path: ${{ env.GAME_DIR }}/android/app/build/outputs/apk/debug/app-debug.apk
           if-no-files-found: error
           retention-days: 14
