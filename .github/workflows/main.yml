@@ -15,6 +15,42 @@ jobs:
       - name: Checkout Project
         uses: actions/checkout@v4
 
+      - name: Locate Game Project
+        shell: bash
+        run: |
+          PROJECT=$(find . -type f -name package.json \
+            -not -path '*/node_modules/*' \
+            -not -path '*/.git/*' | head -n 1)
+
+          if [ -z "$PROJECT" ]; then
+            echo "Searching ZIP files for game project..."
+
+            mkdir -p _game_source
+
+            for ZIP in *.zip; do
+              [ -f "$ZIP" ] || continue
+
+              if unzip -Z1 "$ZIP" | grep -Eq '(^|/)package\.json$'; then
+                unzip -oq "$ZIP" -d _game_source
+                break
+              fi
+            done
+
+            PROJECT=$(find _game_source -type f -name package.json \
+              -not -path '*/node_modules/*' | head -n 1)
+          fi
+
+          if [ -z "$PROJECT" ]; then
+            echo "ERROR: package.json not found!"
+            echo "Please upload the extracted game project."
+            exit 1
+          fi
+
+          PROJECT_DIR=$(dirname "$PROJECT")
+          echo "PROJECT_DIR=$GITHUB_WORKSPACE/$PROJECT_DIR" >> $GITHUB_ENV
+
+          echo "Game project found: $PROJECT_DIR"
+
       - name: Setup Node.js
         uses: actions/setup-node@v4
         with:
@@ -27,30 +63,50 @@ jobs:
           java-version: 17
 
       - name: Install Dependencies
-        run: npm install
+        run: |
+          cd "$PROJECT_DIR"
+          npm install
 
       - name: Build Game
-        run: npm run build
+        run: |
+          cd "$PROJECT_DIR"
+          npm run build
 
       - name: Setup Android SDK
         uses: android-actions/setup-android@v3
 
       - name: Install Capacitor
-        run: npm install @capacitor/core @capacitor/cli @capacitor/android
+        run: |
+          cd "$PROJECT_DIR"
+          npm install @capacitor/core @capacitor/cli @capacitor/android
 
       - name: Initialize Capacitor
         run: |
-          npx cap init "The Last Light of Elyria" "com.elyria.game" --web-dir=dist
+          cd "$PROJECT_DIR"
+
+          if [ ! -f capacitor.config.ts ] && \
+             [ ! -f capacitor.config.json ] && \
+             [ ! -f capacitor.config.js ]; then
+            npx cap init "The Last Light of Elyria" \
+              "com.elyria.game" --web-dir=dist
+          fi
 
       - name: Add Android Platform
-        run: npx cap add android
+        run: |
+          cd "$PROJECT_DIR"
+
+          if [ ! -d android ]; then
+            npx cap add android
+          fi
 
       - name: Sync Android
-        run: npx cap sync android
+        run: |
+          cd "$PROJECT_DIR"
+          npx cap sync android
 
       - name: Build APK
         run: |
-          cd android
+          cd "$PROJECT_DIR/android"
           chmod +x gradlew
           ./gradlew assembleDebug
 
@@ -58,5 +114,5 @@ jobs:
         uses: actions/upload-artifact@v4
         with:
           name: The-Last-Light-of-Elyria-APK
-          path: android/app/build/outputs/apk/debug/app-debug.apk
+          path: ${{ env.PROJECT_DIR }}/android/app/build/outputs/apk/debug/app-debug.apk
           if-no-files-found: error
