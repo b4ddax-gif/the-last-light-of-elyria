@@ -1,5 +1,5 @@
 
-name: The Last Light of Elyria - Android APK
+name: The Last Light of Elyria - APK Builder
 
 on:
   workflow_dispatch:
@@ -12,11 +12,10 @@ permissions:
 
 jobs:
   build:
-    name: Build Elyria APK
     runs-on: ubuntu-latest
 
     steps:
-      - name: Checkout Game
+      - name: Checkout Repository
         uses: actions/checkout@v4
         with:
           lfs: true
@@ -27,7 +26,7 @@ jobs:
           node-version: 22
 
       - name: Setup Java
-        uses: actions/setup-java@v5
+        uses: actions/setup-java@v4
         with:
           distribution: temurin
           java-version: 17
@@ -37,41 +36,89 @@ jobs:
         run: |
           set -e
 
-          echo "Searching for game source..."
+          echo "Searching repository..."
 
-          PROJECT=""
+          mkdir -p "$GITHUB_WORKSPACE/game_extracted"
 
-          while IFS= read -r -d '' FILE; do
-            DIR=$(dirname "$FILE")
+          # Search directly for game source
+          PROJECT=$(find "$GITHUB_WORKSPACE" \
+            -type f -name package.json \
+            -not -path '*/node_modules/*' \
+            -not -path '*/.git/*' \
+            -not -path '*/game_extracted/*' \
+            | while read FILE; do
+                DIR=$(dirname "$FILE")
 
-            if [ -f "$DIR/index.html" ] && \
-               [ -d "$DIR/src" ]; then
-              PROJECT="$FILE"
-              break
-            fi
-          done < <(
-            find . -type f -name package.json \
-              -not -path '*/node_modules/*' \
-              -not -path '*/.git/*' \
-              -not -path '*/.backup_pre_expansion/*' \
-              -print0
-          )
+                if [ -f "$DIR/index.html" ] && \
+                   [ -d "$DIR/src" ]; then
+                  echo "$FILE"
+                  break
+                fi
+              done)
 
+          # Search and extract valid ZIP files if needed
           if [ -z "$PROJECT" ]; then
-            echo "ERROR: Game source files are missing."
-            echo "Required: package.json, index.html and src folder."
-            echo "Upload extracted game files to GitHub."
-            find . -maxdepth 4 -type f | head -100
+
+            echo "Searching ZIP archives..."
+
+            while IFS= read -r -d '' ZIP; do
+
+              echo "Checking $ZIP"
+
+              if unzip -t "$ZIP" >/dev/null 2>&1; then
+
+                unzip -oq "$ZIP" \
+                  -d "$GITHUB_WORKSPACE/game_extracted"
+
+                PROJECT=$(find "$GITHUB_WORKSPACE/game_extracted" \
+                  -type f -name package.json \
+                  -not -path '*/node_modules/*' \
+                  | while read FILE; do
+                      DIR=$(dirname "$FILE")
+
+                      if [ -f "$DIR/index.html" ] && \
+                         [ -d "$DIR/src" ]; then
+                        echo "$FILE"
+                        break
+                      fi
+                    done)
+
+                if [ -n "$PROJECT" ]; then
+                  break
+                fi
+
+              else
+                echo "Invalid ZIP skipped: $ZIP"
+              fi
+
+            done < <(
+              find "$GITHUB_WORKSPACE" \
+                -type f -iname '*.zip' \
+                -not -path '*/game_extracted/*' \
+                -print0
+            )
+          fi
+
+          # Final validation
+          if [ -z "$PROJECT" ]; then
+            echo "GAME PROJECT NOT FOUND"
+            echo "Repository file structure:"
+            find "$GITHUB_WORKSPACE" \
+              -maxdepth 5 -type f | head -200
+
             exit 1
           fi
 
-          GAME_DIR=$(dirname "$(realpath "$PROJECT")")
+          GAME_DIR=$(dirname "$PROJECT")
 
           echo "GAME_DIR=$GAME_DIR" >> "$GITHUB_ENV"
 
-          echo "Game project found: $GAME_DIR"
+          echo "FOUND GAME PROJECT:"
+          echo "$GAME_DIR"
 
-      - name: Setup Android SDK
+          ls -la "$GAME_DIR"
+
+      - name: Install Android SDK
         uses: android-actions/setup-android@v3
 
       - name: Accept Android Licenses
@@ -80,10 +127,9 @@ jobs:
 
       - name: Install Android Packages
         run: |
-          sdkmanager --install \
-            "platform-tools" \
-            "platforms;android-35" \
-            "build-tools;35.0.0"
+          sdkmanager --install "platform-tools"
+          sdkmanager --install "platforms;android-35"
+          sdkmanager --install "build-tools;35.0.0"
 
       - name: Install Game Dependencies
         run: |
@@ -115,19 +161,18 @@ jobs:
       - name: Verify Game
         run: |
           test -f "$GAME_DIR/dist/index.html"
-          echo "Game build successful!"
 
       - name: Create Android Project
         run: |
           cd "$GAME_DIR"
           npx cap add android
 
-      - name: Sync Android Project
+      - name: Sync Android
         run: |
           cd "$GAME_DIR"
           npx cap sync android
 
-      - name: Compile APK
+      - name: Build APK
         run: |
           cd "$GAME_DIR/android"
           chmod +x gradlew
@@ -135,16 +180,10 @@ jobs:
 
       - name: Verify APK
         run: |
-          APK="$GAME_DIR/android/app/build/outputs/apk/debug/app-debug.apk"
+          test -f "$GAME_DIR/android/app/build/outputs/apk/debug/app-debug.apk"
+          ls -lh "$GAME_DIR/android/app/build/outputs/apk/debug/app-debug.apk"
 
-          if [ ! -f "$APK" ]; then
-            echo "APK file not generated!"
-            exit 1
-          fi
-
-          ls -lh "$APK"
-
-      - name: Upload Final APK
+      - name: Upload APK
         uses: actions/upload-artifact@v4
         with:
           name: THE-LAST-LIGHT-OF-ELYRIA-APK
