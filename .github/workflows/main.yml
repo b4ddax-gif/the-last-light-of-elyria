@@ -1,5 +1,5 @@
 
-name: The Last Light of Elyria - APK Build
+name: The Last Light of Elyria - Android APK
 
 on:
   workflow_dispatch:
@@ -12,12 +12,14 @@ permissions:
 
 jobs:
   build:
-    name: Build Elyria Android APK
+    name: Build Elyria APK
     runs-on: ubuntu-latest
 
     steps:
-      - name: Checkout Game Source
+      - name: Checkout Game
         uses: actions/checkout@v4
+        with:
+          lfs: true
 
       - name: Setup Node.js
         uses: actions/setup-node@v4
@@ -30,19 +32,21 @@ jobs:
           distribution: temurin
           java-version: 17
 
-      - name: Find Game Source
+      - name: Find Game Project
         shell: bash
         run: |
           set -e
 
-          GAME_PACKAGE=""
+          echo "Searching for game source..."
+
+          PROJECT=""
 
           while IFS= read -r -d '' FILE; do
             DIR=$(dirname "$FILE")
 
-            if [ -f "$DIR/vite.config.ts" ] && \
-               [ -f "$DIR/src/App.tsx" ]; then
-              GAME_PACKAGE="$FILE"
+            if [ -f "$DIR/index.html" ] && \
+               [ -d "$DIR/src" ]; then
+              PROJECT="$FILE"
               break
             fi
           done < <(
@@ -53,30 +57,33 @@ jobs:
               -print0
           )
 
-          if [ -z "$GAME_PACKAGE" ]; then
-            echo "ERROR: Extracted game source not found."
-            echo "Upload package.json, src, index.html and vite.config.ts."
+          if [ -z "$PROJECT" ]; then
+            echo "ERROR: Game source files are missing."
+            echo "Required: package.json, index.html and src folder."
+            echo "Upload extracted game files to GitHub."
+            find . -maxdepth 4 -type f | head -100
             exit 1
           fi
 
-          GAME_DIR=$(dirname "$(realpath "$GAME_PACKAGE")")
+          GAME_DIR=$(dirname "$(realpath "$PROJECT")")
 
           echo "GAME_DIR=$GAME_DIR" >> "$GITHUB_ENV"
 
-          echo "Game source found: $GAME_DIR"
+          echo "Game project found: $GAME_DIR"
 
-      - name: Install Android SDK
+      - name: Setup Android SDK
         uses: android-actions/setup-android@v3
 
       - name: Accept Android Licenses
         run: |
-          yes | sdkmanager --licenses >/dev/null || true
+          yes | sdkmanager --licenses || true
 
-      - name: Install SDK Packages
+      - name: Install Android Packages
         run: |
-          sdkmanager --install "platform-tools"
-          sdkmanager --install "platforms;android-35"
-          sdkmanager --install "build-tools;35.0.0"
+          sdkmanager --install \
+            "platform-tools" \
+            "platforms;android-35" \
+            "build-tools;35.0.0"
 
       - name: Install Game Dependencies
         run: |
@@ -88,7 +95,7 @@ jobs:
           cd "$GAME_DIR"
           npm install @capacitor/core@6 @capacitor/cli@6 @capacitor/android@6
 
-      - name: Configure Android App
+      - name: Configure Capacitor
         run: |
           cd "$GAME_DIR"
 
@@ -108,13 +115,14 @@ jobs:
       - name: Verify Game
         run: |
           test -f "$GAME_DIR/dist/index.html"
+          echo "Game build successful!"
 
       - name: Create Android Project
         run: |
           cd "$GAME_DIR"
           npx cap add android
 
-      - name: Sync Game
+      - name: Sync Android Project
         run: |
           cd "$GAME_DIR"
           npx cap sync android
@@ -123,12 +131,17 @@ jobs:
         run: |
           cd "$GAME_DIR/android"
           chmod +x gradlew
-          ./gradlew assembleDebug
+          ./gradlew assembleDebug --no-daemon
 
       - name: Verify APK
         run: |
           APK="$GAME_DIR/android/app/build/outputs/apk/debug/app-debug.apk"
-          test -f "$APK"
+
+          if [ ! -f "$APK" ]; then
+            echo "APK file not generated!"
+            exit 1
+          fi
+
           ls -lh "$APK"
 
       - name: Upload Final APK
