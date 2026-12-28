@@ -32,16 +32,6 @@ jobs:
           distribution: temurin
           java-version: 17
 
-      - name: Setup Android SDK
-        uses: android-actions/setup-android@v3
-        with:
-          accept-android-sdk-licenses: true
-          log-accepted-android-sdk-licenses: false
-          packages: |
-            platform-tools
-            platforms;android-35
-            build-tools;35.0.0
-
       - name: Locate and Extract Game
         shell: bash
         run: |
@@ -61,11 +51,7 @@ jobs:
               exit 1
             fi
 
-            if ! unzip -t "$ZIP"; then
-              echo "ERROR: Invalid ZIP file!"
-              exit 1
-            fi
-
+            unzip -t "$ZIP"
             unzip -oq "$ZIP" -d game_source
 
             PROJECT=$(find game_source -type f -name package.json \
@@ -83,7 +69,26 @@ jobs:
 
           echo "Game found: $GAME_DIR"
 
-      - name: Install Dependencies
+      - name: Install Android SDK Manager
+        uses: android-actions/setup-android@v3
+
+      - name: Accept Android Licenses
+        shell: bash
+        run: |
+          yes | sdkmanager --licenses || true
+
+      - name: Install Android SDK Packages
+        shell: bash
+        run: |
+          set -e
+
+          sdkmanager --install "platform-tools"
+
+          sdkmanager --install "platforms;android-35"
+
+          sdkmanager --install "build-tools;35.0.0"
+
+      - name: Install Game Dependencies
         run: |
           cd "$GAME_DIR"
           npm install
@@ -124,7 +129,7 @@ jobs:
           cd "$GAME_DIR"
           npx cap sync android
 
-      - name: Build APK
+      - name: Build Android APK
         run: |
           cd "$GAME_DIR/android"
           chmod +x gradlew
@@ -133,6 +138,7 @@ jobs:
       - name: Verify APK
         run: |
           APK="$GAME_DIR/android/app/build/outputs/apk/debug/app-debug.apk"
+
           test -f "$APK"
           ls -lh "$APK"
 
