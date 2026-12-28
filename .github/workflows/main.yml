@@ -12,6 +12,7 @@ permissions:
 
 jobs:
   build:
+    name: Build Android APK
     runs-on: ubuntu-latest
 
     steps:
@@ -19,7 +20,6 @@ jobs:
         uses: actions/checkout@v4
         with:
           lfs: true
-          fetch-depth: 0
 
       - name: Setup Node.js
         uses: actions/setup-node@v4
@@ -34,41 +34,35 @@ jobs:
 
       - name: Setup Android SDK
         uses: android-actions/setup-android@v3
+        with:
+          accept-android-sdk-licenses: true
+          log-accepted-android-sdk-licenses: false
+          packages: |
+            platform-tools
+            platforms;android-35
+            build-tools;35.0.0
 
       - name: Locate and Extract Game
         shell: bash
         run: |
           set -e
 
-          echo "Searching for game..."
-
           mkdir -p game_source
-
-          PROJECT=""
 
           PROJECT=$(find . -type f -name package.json \
             -not -path '*/node_modules/*' \
             -not -path '*/.git/*' | head -n 1 || true)
 
           if [ -z "$PROJECT" ]; then
-
             ZIP=$(find . -type f -iname '*.zip' | head -n 1)
 
             if [ -z "$ZIP" ]; then
-              echo "ERROR: No ZIP file found!"
+              echo "ERROR: Game ZIP not found!"
               exit 1
             fi
 
-            echo "Found archive: $ZIP"
-
-            echo "Checking file type..."
-            file "$ZIP"
-
-            echo "Checking ZIP integrity..."
-
             if ! unzip -t "$ZIP"; then
-              echo "ERROR: Uploaded ZIP is invalid or incomplete."
-              echo "Please upload the original extracted game files."
+              echo "ERROR: Invalid ZIP file!"
               exit 1
             fi
 
@@ -76,7 +70,6 @@ jobs:
 
             PROJECT=$(find game_source -type f -name package.json \
               -not -path '*/node_modules/*' | head -n 1 || true)
-
           fi
 
           if [ -z "$PROJECT" ]; then
@@ -88,9 +81,7 @@ jobs:
 
           echo "GAME_DIR=$GAME_DIR" >> "$GITHUB_ENV"
 
-          echo "Game found at: $GAME_DIR"
-
-          ls -la "$GAME_DIR"
+          echo "Game found: $GAME_DIR"
 
       - name: Install Dependencies
         run: |
@@ -119,7 +110,7 @@ jobs:
           cd "$GAME_DIR"
           npm run build
 
-      - name: Verify Game
+      - name: Verify Game Build
         run: |
           test -f "$GAME_DIR/dist/index.html"
 
@@ -133,7 +124,7 @@ jobs:
           cd "$GAME_DIR"
           npx cap sync android
 
-      - name: Build Android APK
+      - name: Build APK
         run: |
           cd "$GAME_DIR/android"
           chmod +x gradlew
@@ -142,12 +133,7 @@ jobs:
       - name: Verify APK
         run: |
           APK="$GAME_DIR/android/app/build/outputs/apk/debug/app-debug.apk"
-
-          if [ ! -f "$APK" ]; then
-            echo "APK not generated!"
-            exit 1
-          fi
-
+          test -f "$APK"
           ls -lh "$APK"
 
       - name: Upload APK
