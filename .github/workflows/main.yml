@@ -1,5 +1,5 @@
 
-name: Build The Last Light of Elyria APK
+name: The Last Light of Elyria - Android APK
 
 on:
   workflow_dispatch:
@@ -7,112 +7,110 @@ on:
     branches:
       - main
 
+permissions:
+  contents: read
+
 jobs:
   build:
+    name: Build Android APK
     runs-on: ubuntu-latest
 
     steps:
-      - name: Checkout Project
+      - name: Checkout Repository
         uses: actions/checkout@v4
 
-      - name: Locate Game Project
-        shell: bash
+      - name: Verify Game Project
         run: |
-          PROJECT=$(find . -type f -name package.json \
-            -not -path '*/node_modules/*' \
-            -not -path '*/.git/*' | head -n 1)
+          echo "Checking game project..."
 
-          if [ -z "$PROJECT" ]; then
-            echo "Searching ZIP files for game project..."
-
-            mkdir -p _game_source
-
-            for ZIP in *.zip; do
-              [ -f "$ZIP" ] || continue
-
-              if unzip -Z1 "$ZIP" | grep -Eq '(^|/)package\.json$'; then
-                unzip -oq "$ZIP" -d _game_source
-                break
-              fi
-            done
-
-            PROJECT=$(find _game_source -type f -name package.json \
-              -not -path '*/node_modules/*' | head -n 1)
-          fi
-
-          if [ -z "$PROJECT" ]; then
-            echo "ERROR: package.json not found!"
-            echo "Please upload the extracted game project."
+          if [ ! -f package.json ]; then
+            echo "ERROR: package.json missing!"
+            echo "Upload extracted game files to repository root."
             exit 1
           fi
 
-          PROJECT_DIR=$(dirname "$PROJECT")
-          echo "PROJECT_DIR=$GITHUB_WORKSPACE/$PROJECT_DIR" >> $GITHUB_ENV
+          if [ ! -f index.html ]; then
+            echo "ERROR: index.html missing!"
+            exit 1
+          fi
 
-          echo "Game project found: $PROJECT_DIR"
+          if [ ! -d src ]; then
+            echo "ERROR: src folder missing!"
+            exit 1
+          fi
+
+          echo "Game project verified!"
 
       - name: Setup Node.js
         uses: actions/setup-node@v4
         with:
-          node-version: 20
+          node-version: 22
 
       - name: Setup Java
         uses: actions/setup-java@v4
         with:
           distribution: temurin
-          java-version: 17
-
-      - name: Install Dependencies
-        run: |
-          cd "$PROJECT_DIR"
-          npm install
-
-      - name: Build Game
-        run: |
-          cd "$PROJECT_DIR"
-          npm run build
+          java-version: 21
 
       - name: Setup Android SDK
         uses: android-actions/setup-android@v3
 
-      - name: Install Capacitor
-        run: |
-          cd "$PROJECT_DIR"
-          npm install @capacitor/core @capacitor/cli @capacitor/android
+      - name: Install Game Dependencies
+        run: npm install
 
-      - name: Initialize Capacitor
+      - name: Install Capacitor 6
         run: |
-          cd "$PROJECT_DIR"
+          npm install @capacitor/core@6 @capacitor/cli@6 @capacitor/android@6
 
-          if [ ! -f capacitor.config.ts ] && \
-             [ ! -f capacitor.config.json ] && \
-             [ ! -f capacitor.config.js ]; then
-            npx cap init "The Last Light of Elyria" \
-              "com.elyria.game" --web-dir=dist
+      - name: Create Capacitor Configuration
+        run: |
+          cat > capacitor.config.json <<'EOF'
+          {
+            "appId": "com.elyria.game",
+            "appName": "The Last Light of Elyria",
+            "webDir": "dist",
+            "bundledWebRuntime": false
+          }
+          EOF
+
+      - name: Build Game
+        run: npm run build
+
+      - name: Verify Web Build
+        run: |
+          if [ ! -f dist/index.html ]; then
+            echo "ERROR: Game web build failed!"
+            exit 1
           fi
 
       - name: Add Android Platform
-        run: |
-          cd "$PROJECT_DIR"
+        run: npx cap add android
 
-          if [ ! -d android ]; then
-            npx cap add android
-          fi
-
-      - name: Sync Android
-        run: |
-          cd "$PROJECT_DIR"
-          npx cap sync android
+      - name: Sync Android Project
+        run: npx cap sync android
 
       - name: Build APK
         run: |
-          cd "$PROJECT_DIR/android"
+          cd android
           chmod +x gradlew
-          ./gradlew assembleDebug
+          ./gradlew assembleDebug --stacktrace
 
-      - name: Upload APK
+      - name: Verify APK
+        run: |
+          APK="android/app/build/outputs/apk/debug/app-debug.apk"
+
+          if [ ! -f "$APK" ]; then
+            echo "ERROR: APK was not generated!"
+            exit 1
+          fi
+
+          echo "APK successfully generated!"
+          ls -lh "$APK"
+
+      - name: Upload Final APK
         uses: actions/upload-artifact@v4
         with:
           name: The-Last-Light-of-Elyria-APK
-          path: ${{ env.PROJECT_DIR }}/android/app/build/outputs/apk/debug/app-debug.apk
+          path: android/app/build/outputs/apk/debug/app-debug.apk
           if-no-files-found: error
+          retention-days: 14
